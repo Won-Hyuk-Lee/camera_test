@@ -103,8 +103,9 @@ class CameraFragment : Fragment(), EntryLockListener {
                     binding.btnPauseResume.visibility = if (state.phase == RecordingPhase.RECORDING || state.phase == RecordingPhase.PAUSED) View.VISIBLE else View.GONE
                     binding.btnPauseResume.isEnabled = state.phase == RecordingPhase.RECORDING || state.phase == RecordingPhase.PAUSED
                     binding.btnPauseResume.text = if (state.phase == RecordingPhase.PAUSED) "재개" else "일시정지"
-                    binding.txtTimer.text = formatElapsed(state.durationMs) + " · " + phaseLabel(state.phase)
-                    ViewCompat.setStateDescription(binding.btnRecord, phaseLabel(state.phase))
+                    val label = if (state.phase == RecordingPhase.COMPLETED) state.message else phaseLabel(state.phase)
+                    binding.txtTimer.text = formatElapsed(state.durationMs) + " · " + label
+                    ViewCompat.setStateDescription(binding.btnRecord, label)
                 }
             }
             controller.onZoomChanged = { current, max -> updateZoomUi(current, max) }
@@ -495,7 +496,7 @@ class CameraFragment : Fragment(), EntryLockListener {
 
     private fun saveCameraSettings() {
         if (!::controller.isInitialized || _binding == null || RecordingRuntime.state.value?.active == true || !controller.areControlsReady()) return
-        if ((activity as? MainActivity)?.isEntryAuthenticated() != true) return
+        if ((activity as? MainActivity)?.isEntryAuthenticated() != true || service?.currentSource != "app") return
         val settings = CameraSettingsStore.snapshot(
             requireContext(),
             controller,
