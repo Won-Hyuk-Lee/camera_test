@@ -107,6 +107,23 @@ class CameraController(private val context: Context) {
         preparationError = controlErrors.values.firstOrNull()
     }
 
+    private val canceledRetries = mutableMapOf<String, Int>()
+
+    private fun retryCanceledPreparation(control: String, cause: Throwable, current: () -> Boolean, apply: () -> Unit): Boolean {
+        val callback = preparationCallback ?: return false
+        val canceled = generateSequence(cause) { it.cause }.take(5).any {
+            it is java.util.concurrent.CancellationException || it is androidx.camera.core.CameraControl.OperationCanceledException
+        }
+        val retries = canceledRetries[control] ?: 0
+        if (!canceled || retries >= 2) return false
+        canceledRetries[control] = retries + 1
+        val generation = cameraGeneration
+        mainHandler.postDelayed({
+            if (!released && cameraGeneration == generation && preparationCallback === callback && current()) apply()
+        }, 150L * (retries + 1))
+        return true
+    }
+
     private fun failPreparation(message: String, control: String = "configuration") {
         controlErrors[control] = message
         preparationError = controlErrors.values.firstOrNull()
@@ -285,6 +302,7 @@ class CameraController(private val context: Context) {
 
     fun init(
         owner: LifecycleOwner,
+        bindInitial: () -> Boolean = { true },
         onReady: () -> Unit = {}
     ) {
         lifecycleOwner = owner
@@ -294,7 +312,7 @@ class CameraController(private val context: Context) {
             if (released) return@addListener
             try {
                 cameraProvider = future.get()
-                bindUseCases()
+                if (bindInitial()) bindUseCases()
                 onReady()
             } catch (e: Exception) {
                 reportError("카메라 준비 실패: ${e.message}")
@@ -385,6 +403,7 @@ class CameraController(private val context: Context) {
         optionsReady = false
         preparationError = null
         controlErrors.clear()
+        canceledRetries.clear()
         var bindingFailed = false
         try {
             val selector = buildSelector()
@@ -561,7 +580,11 @@ class CameraController(private val context: Context) {
             runCatching { future.get() }.onSuccess {
                 optionsReady = true
                 notifyControlsApplied()
-            }.onFailure { failPreparation("카메라 설정 적용 실패: ${it.message}", "options") }
+            }.onFailure {
+                if (!retryCanceledPreparation("options", it, { request == optionsRequest }, ::applyOptionsLive)) {
+                    failPreparation("카메라 설정 적용 실패: ${it.message}", "options")
+                }
+            }
         }, ContextCompat.getMainExecutor(context))
     }
 
@@ -602,6 +625,7 @@ class CameraController(private val context: Context) {
                 onCameraChanged?.invoke(activeCameraId())
                 notifyControlsApplied()
             }.onFailure {
+                if (retryCanceledPreparation("zoom", it, { request == zoomRequest }) { applyZoomRatio(applied, false) }) return@onFailure
                 if (allowRebind && !isRecording()) {
                     pendingZoomAfterBind = applied
                     bindUseCases()
@@ -780,7 +804,11 @@ class CameraController(private val context: Context) {
                 exposureEv = it * state.exposureCompensationStep.toFloat()
                 exposureReady = true
                 notifyControlsApplied()
-            }.onFailure { failPreparation("밝기 적용 실패: ${it.message}", "exposure") }
+            }.onFailure {
+                if (!retryCanceledPreparation("exposure", it, { request == exposureRequest }) { setExposureIndex(clamped) }) {
+                    failPreparation("밝기 적용 실패: ${it.message}", "exposure")
+                }
+            }
         }, ContextCompat.getMainExecutor(context))
     }
 

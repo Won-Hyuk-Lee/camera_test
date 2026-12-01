@@ -59,7 +59,7 @@ class CameraForegroundService : LifecycleService() {
     private fun initialize() {
         if (initializing) return
         initializing = true
-        controller.init(this) { ready = true; startPending() }
+        controller.init(this, bindInitial = { pending == null }) { ready = true; startPending() }
     }
     override fun onBind(intent: Intent): IBinder { super.onBind(intent); initialize(); return binder }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
