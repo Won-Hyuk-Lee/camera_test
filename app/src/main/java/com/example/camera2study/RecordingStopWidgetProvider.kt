@@ -17,12 +17,18 @@ class RecordingStopWidgetProvider : AppWidgetProvider() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastAction < 1_000L) return
         val active = RecordingRuntime.state.value?.active == true
-        val stop = action == STOP || (action == TOGGLE && active)
+        // An older launcher view can survive an update or process death.
+        if (action == TOGGLE || (action == STOP && (!active ||
+                intent.data?.lastPathSegment != RecordingRuntime.widgetSession))) {
+            updateAll(context)
+            return
+        }
+        val stop = action == STOP
         if (!stop && (active || now < blockStartUntil)) return
         lastAction = now
         if (stop) {
             blockStartUntil = now + 1_500L
-            if (active) CameraForegroundService.requestStop(context) else updateAll(context)
+            CameraForegroundService.requestStop(context, RecordingRuntime.widgetSession)
         } else {
             CameraForegroundService.requestQuickRecording(context, source = "widget")
         }
@@ -38,7 +44,11 @@ class RecordingStopWidgetProvider : AppWidgetProvider() {
             manager.getAppWidgetIds(ComponentName(context, RecordingStopWidgetProvider::class.java)).forEach { id ->
                 val views = RemoteViews(context.packageName, R.layout.widget_stop_recording)
                 views.setContentDescription(R.id.btnWidgetToggle, if (state.active) "녹화 중지 · " + state.message else "녹화 시작 · " + state.message)
-                val intent = Intent(context, RecordingStopWidgetProvider::class.java).apply { action = TOGGLE }
+                val intent = Intent(context, RecordingStopWidgetProvider::class.java).apply {
+                    action = if (state.active) STOP else START
+                    if (state.active) data = android.net.Uri.Builder().scheme("camera-widget")
+                        .authority("stop").appendPath(RecordingRuntime.widgetSession).build()
+                }
                 views.setOnClickPendingIntent(R.id.btnWidgetToggle, PendingIntent.getBroadcast(context, id, intent,
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 manager.updateAppWidget(id, views)

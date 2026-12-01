@@ -71,7 +71,12 @@ class CameraForegroundService : LifecycleService() {
                     maxRepeatCount = 1, totalDurationMs = 0) else config, intent.getStringExtra("source") ?: "app_quick")
             }
             ACTION_START_RECORDING -> request(CameraSettingsStore.load(this), "app")
-            ACTION_STOP_RECORDING -> stopBackgroundRecording(intent.getStringExtra("source") ?: "notification")
+            ACTION_STOP_RECORDING -> {
+                val expected = intent.getStringExtra("widgetSession")
+                if (expected == null || (expected == RecordingRuntime.widgetSession && RecordingRuntime.state.value?.active == true)) {
+                    stopBackgroundRecording(intent.getStringExtra("source") ?: "notification")
+                } else if (pending == null && !controller.isRecording()) stopSelf()
+            }
         }
         return START_NOT_STICKY
     }
@@ -94,6 +99,7 @@ class CameraForegroundService : LifecycleService() {
             fail("카메라 또는 마이크 권한이 필요합니다. 앱 설정에서 허용해 주세요")
             return
         }
+        RecordingRuntime.beginWidgetSession()
         pending = settings
         applyingPending = false
         preparationToken++
@@ -221,10 +227,12 @@ class CameraForegroundService : LifecycleService() {
             RecordingStopWidgetProvider.updateAll(context, state)
             android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
         }
-        fun requestStop(context: Context) {
+        fun requestStop(context: Context, widgetSession: String) {
             try {
                 context.startService(Intent(context, CameraForegroundService::class.java).apply {
-                    action = ACTION_STOP_RECORDING; putExtra("source", "widget")
+                    action = ACTION_STOP_RECORDING
+                    putExtra("source", "widget")
+                    putExtra("widgetSession", widgetSession)
                 })
             } catch (_: Exception) {
                 RecordingStopWidgetProvider.updateAll(context, RecordingState(RecordingPhase.ERROR, message = "중지 요청 실패 · 앱에서 확인"))

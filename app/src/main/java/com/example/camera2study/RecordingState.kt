@@ -18,5 +18,10 @@ data class RecordingState(
 }
 
 object RecordingRuntime {
+    var widgetSession: String = ""
+        private set
+
+    fun beginWidgetSession() { widgetSession = java.util.UUID.randomUUID().toString() }
+
     val state = MutableLiveData(RecordingState())
 }
