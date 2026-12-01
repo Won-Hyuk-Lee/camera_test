@@ -959,7 +959,7 @@ class CameraController(private val context: Context) {
         try {
             val name = "StudyVault_${journal.getString("id")}_${currentRepeatCount + 1}.mp4"
             val prep = if (isPrivateSave) {
-                val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "private_vault")
+                val dir = com.example.camera2study.util.VaultStorage.writeDirectory(context)
                 check(dir.exists() || dir.mkdirs()) { "저장 폴더를 만들 수 없습니다" }
                 File(dir, ".nomedia").createNewFile()
                 val file = File(dir, name)

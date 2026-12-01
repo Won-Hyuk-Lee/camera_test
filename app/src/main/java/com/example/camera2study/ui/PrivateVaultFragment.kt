@@ -198,11 +198,11 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
     }
     private fun loadMediaFiles() {
         val ctx = context ?: return; val version = ++loadVersion
-        val privateDir = File(ctx.getExternalFilesDir(null),"private_vault")
+
         val sessionId = arguments?.getString("sessionId")
         viewLifecycleOwner.lifecycleScope.launch {
             val files = withContext(Dispatchers.IO) {
-                privateDir.listFiles().orEmpty().filter { it.isFile && it.extension in listOf("jpg","mp4") &&
+                com.example.camera2study.util.VaultStorage.files(ctx).filter { it.isFile && it.extension in listOf("jpg","mp4") &&
                     (sessionId == null || it.name.contains(sessionId)) }.map {
                     Triple(it, VideoFiles.inspect(it), if (it.extension == "mp4") VideoTrackInspector.load(ctx, it) else null)
                 }

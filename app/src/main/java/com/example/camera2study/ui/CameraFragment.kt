@@ -392,14 +392,14 @@ class CameraFragment : Fragment(), EntryLockListener {
         thumbnailCancellation?.cancel()
         thumbnailJob?.cancel()
         val signal = CancellationSignal().also { thumbnailCancellation = it }
-        val privateDir = File(ctx.getExternalFilesDir(null), "private_vault")
+
         thumbnailJob = viewLifecycleOwner.lifecycleScope.launch {
             val bitmap = withContext(Dispatchers.IO) {
                 runCatching {
-                    val latest = privateDir.listFiles()?.filter {
+                    val latest = com.example.camera2study.util.VaultStorage.files(ctx).filter {
                         it.isFile && it.extension == "mp4" && it.length() > 0 &&
                             it.absolutePath !in com.example.camera2study.util.RecordingJournal.activePaths
-                    }?.maxByOrNull { it.lastModified() } ?: return@runCatching null
+                    }.maxByOrNull { it.lastModified() } ?: return@runCatching null
                     if (android.os.Build.VERSION.SDK_INT >= 29) ThumbnailUtils.createVideoThumbnail(latest, Size(96, 96), signal)
                     else @Suppress("DEPRECATION") ThumbnailUtils.createVideoThumbnail(latest.absolutePath, MediaStore.Images.Thumbnails.MINI_KIND)
                 }.getOrNull()
