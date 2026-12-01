@@ -35,7 +35,7 @@ class RecordingHistoryFragment : Fragment() {
             lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) { runCatching {
                     checkNotNull(ctx.contentResolver.openOutputStream(uri)).use { output ->
-                        val sessions = RecordingJournal.sessions(ctx)
+                        val sessions = RecordingJournal.sessions(ctx, sessionId = arguments?.getString("sessionId"))
                         sessions.forEach { session ->
                             val segments = session.getJSONArray("segments")
                             for (index in 0 until segments.length()) {
@@ -106,7 +106,11 @@ class RecordingHistoryFragment : Fragment() {
             text(if (selectedSession == null) "촬영 결과 · 최근 100회" else "선택한 촬영 결과")
             text("저장 완료는 녹화 당시 저장 결과입니다. 영상·소리 내용까지 정상이라는 뜻은 아닙니다. 보관함에서 재생하거나 시간정보 검사를 실행하세요.")
             button("새로고침") { reload() }
-            button("진단 기록 내보내기") { export.launch("recording-diagnostics.json") }
+            if (selectedSession == null) {
+                button("전체 진단 기록 내보내기") { export.launch("recording-diagnostics.json") }
+            } else {
+                button("이 촬영의 진단 기록 내보내기") { export.launch("recording-$selectedSession.json") }
+            }
             if (sessions.isEmpty()) text("아직 촬영 기록이 없습니다")
             val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
             for (session in sessions) {
