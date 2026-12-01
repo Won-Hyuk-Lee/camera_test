@@ -30,7 +30,8 @@ class HomeFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         binding.cardStartCamera.setOnClickListener {
-            if (PermissionHelper.allGranted(requireContext())) {
+            if (com.example.camera2study.RecordingRuntime.state.value?.active == true ||
+                PermissionHelper.allGranted(requireContext())) {
                 navigateTo(CameraFragment())
             } else {
                 Toast.makeText(
