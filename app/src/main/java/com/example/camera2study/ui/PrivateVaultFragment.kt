@@ -37,6 +37,20 @@ import java.io.File
 class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListener {
     private val dialogs = mutableSetOf<android.app.Dialog>()
     private var inspectionJob: Job? = null
+    private var copyRequest: Bundle? = null
+    private var copying = false
+    private val copyDocument = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri == null) copyRequest = null
+        else {
+            copyRequest?.putString("destination", uri.toString())
+            completeDocumentCopy()
+        }
+    }
+
+    override fun onEntryUnlocked() { completeDocumentCopy() }
+    override fun onResume() { super.onResume(); completeDocumentCopy() }
     override fun onEntryLocked() { inspectionJob?.cancel(); dialogs.toList().forEach { it.dismiss() }; dialogs.clear() }
     override fun onStop() { onEntryLocked(); super.onStop() }
     private var _binding: FragmentPrivateVaultBinding? = null
@@ -58,6 +72,7 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
     private val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        copyRequest = state?.getBundle("rawCopy")
         query = state?.getString("query").orEmpty(); sort = state?.getInt("sort") ?: 0; filter = state?.getInt("filter") ?: 0
         selected.addAll(state?.getStringArrayList("selected").orEmpty())
         collapsed.addAll(state?.getStringArrayList("collapsed").orEmpty())
@@ -65,6 +80,7 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
     override fun onSaveInstanceState(out: Bundle) {
         out.putString("query",query); out.putInt("sort",sort); out.putInt("filter",filter)
         out.putStringArrayList("selected",ArrayList(selected)); out.putStringArrayList("collapsed",ArrayList(collapsed))
+        out.putBundle("rawCopy", copyRequest)
         super.onSaveInstanceState(out)
     }
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
@@ -282,11 +298,71 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
     private fun manage(file: File) {
         if (!authenticated()) return
         val exportLabel = if (android.os.Build.VERSION.SDK_INT >= 29) "공개 갤러리로 내보내기" else "갤러리 내보내기 · Android 10 이상 필요"
-        MaterialAlertDialogBuilder(requireContext()).setTitle(file.name).setItems(arrayOf(exportLabel,"영상 시간정보 검사","영구 삭제")) { _,which ->
+        MaterialAlertDialogBuilder(requireContext()).setTitle(file.name).setItems(arrayOf(exportLabel,"영상 시간정보 검사","진단용 원본 복사","영구 삭제")) { _,which ->
             if (!authenticated()) return@setItems
-            when (which) { 0 -> export(listOf(file)); 1 -> inspectVideo(file); else -> delete(listOf(file)) }
+            when (which) {
+                0 -> export(listOf(file))
+                1 -> inspectVideo(file)
+                2 -> selectCopyDestination(file)
+                else -> delete(listOf(file))
+            }
         }.create().also { trackDialog(it) }
     }
+    private fun selectCopyDestination(file: File) {
+        if (!authenticated()) return
+        if (copying) { toast("원본 복사가 진행 중입니다"); return }
+        if (file.absolutePath in RecordingJournal.activePaths) { toast("녹화가 끝난 뒤 복사해 주세요"); return }
+        if (!file.isFile || file.length() == 0L) {
+            toast("복사할 원본 데이터가 없습니다. 촬영 결과에서 진단 기록을 내보내세요.")
+            return
+        }
+        copyRequest = Bundle().apply {
+            putString("path", file.absolutePath)
+            putLong("bytes", file.length())
+            putLong("modified", file.lastModified())
+        }
+        try { copyDocument.launch(file.name) }
+        catch (_: android.content.ActivityNotFoundException) { copyRequest = null; toast("문서 저장 앱을 열 수 없습니다") }
+    }
+
+    private fun completeDocumentCopy() {
+        val request = copyRequest ?: return
+        val destination = request.getString("destination") ?: return
+        if (!authenticated() || !isResumed || copying) return
+        copyRequest = null
+        val file = File(request.getString("path") ?: return)
+        val expected = request.getLong("bytes")
+        val resolver = requireContext().contentResolver
+        copying = true
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    fun unchanged() = file.isFile && file.length() == expected &&
+                        file.lastModified() == request.getLong("modified") && file.absolutePath !in RecordingJournal.activePaths
+                    check(expected > 0 && unchanged()) { "원본이 바뀌었거나 접근할 수 없습니다" }
+                    file.inputStream().use { input ->
+                        checkNotNull(resolver.openOutputStream(android.net.Uri.parse(destination), "wt")).use { output ->
+                            val buffer = ByteArray(256 * 1024)
+                            var copied = 0L
+                            while (true) {
+                                ensureActive()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                output.write(buffer, 0, n)
+                                copied += n
+                            }
+                            check(copied == expected && unchanged()) { "원본의 크기 또는 내용이 변경됐습니다" }
+                        }
+                    }
+                }
+                if (authenticated()) toast("진단용 원본을 복사했습니다")
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (authenticated()) toast("복사 실패 · 선택한 문서가 불완전할 수 있습니다: ${error.message}")
+            } finally { copying = false }
+        }
+    }
+
     private fun inspectVideo(file: File) {
         if (!authenticated()) return
         if (file.extension != "mp4") { toast("동영상 파일만 검사할 수 있습니다"); return }
