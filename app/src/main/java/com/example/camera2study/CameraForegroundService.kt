@@ -66,7 +66,8 @@ class CameraForegroundService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             ACTION_QUICK_START -> {
-                val config = CameraSettingsStore.load(this, true)
+                val config = intent.getBundleExtra("trialSettings")?.let(CameraSettingsStore::fromBundle)
+                    ?: CameraSettingsStore.load(this, true)
                 request(if (intent.getBooleanExtra("test", false)) config.copy(maxDurationMs = 10_000,
                     maxRepeatCount = 1, totalDurationMs = 0) else config, intent.getStringExtra("source") ?: "app_quick")
             }
@@ -202,21 +203,25 @@ class CameraForegroundService : LifecycleService() {
         const val ACTION_QUICK_START = "com.example.camera2study.ACTION_QUICK_START"
         const val ACTION_START_RECORDING = "com.example.camera2study.ACTION_START_RECORDING"
         const val ACTION_STOP_RECORDING = "com.example.camera2study.ACTION_STOP_RECORDING"
-        fun requestQuickRecording(context: Context, test: Boolean = false, source: String = "app_quick") {
+        fun requestQuickRecording(context: Context, trialSettings: CameraSettings? = null, source: String = "app_quick") {
             if (RecordingRuntime.state.value?.active == true) return
             // Reject unavailable permissions/resources before creating an FGS start obligation.
             // Android may terminate the process if a rejected service never enters foreground.
-            val config = CameraSettingsStore.load(context, true)
+            val config = trialSettings ?: CameraSettingsStore.load(context, true)
+            val origin = if (trialSettings != null) "test" else source
             com.example.camera2study.util.CaptureHealth.problem(context, config.audioEnabled, true)?.let {
-                rejectQuickRecording(context, it, source)
+                rejectQuickRecording(context, it, origin)
                 return
             }
             try {
                 ContextCompat.startForegroundService(context, Intent(context, CameraForegroundService::class.java).apply {
-                    action = ACTION_QUICK_START; putExtra("test", test); putExtra("source", if (test) "test" else source)
+                    action = ACTION_QUICK_START
+                    putExtra("source", origin)
+                    putExtra("test", trialSettings != null)
+                    if (trialSettings != null) putExtra("trialSettings", CameraSettingsStore.toBundle(trialSettings))
                 })
             } catch (e: Exception) {
-                rejectQuickRecording(context, "빠른 녹화 요청 실패: ${e.message}", source)
+                rejectQuickRecording(context, "빠른 녹화 요청 실패: ${e.message}", origin)
             }
         }
         private fun rejectQuickRecording(context: Context, message: String, source: String) {

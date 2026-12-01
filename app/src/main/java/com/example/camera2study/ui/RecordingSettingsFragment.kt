@@ -154,10 +154,11 @@ class RecordingSettingsFragment : Fragment(), EntryLockListener {
         action("뒤로") { leave() }
         saveButton = action("설정 저장") { if (saveDraft()) toast("설정을 저장했습니다. 다음 촬영부터 적용됩니다") }
         if (quick) testButton = action("10초 시험") {
-            if (saveDraft()) {
+            val problem = configurationProblem()
+            if (problem != null) toast(problem)
+            else {
                 stopPreview()
-                CameraForegroundService.requestQuickRecording(requireContext(), test = true)
-                toast("저장한 설정으로 10초 시험 촬영을 요청했습니다")
+                CameraForegroundService.requestQuickRecording(requireContext(), trialSettings = draft)
             }
         }
         root.addView(footer)
