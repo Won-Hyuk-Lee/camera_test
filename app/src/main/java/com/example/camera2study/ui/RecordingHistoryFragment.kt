@@ -130,7 +130,8 @@ class RecordingHistoryFragment : Fragment() {
                         else -> "현재 파일 확인 필요"
                     }
                     val check = file.optString("manualCheckLabel").takeIf { it.isNotBlank() } ?: "시간정보 검사 전"
-                    details += "${i + 1}. 녹화 당시 ${status(file.optString("status"))} · ${file.optLong("durationMs") / 1000}초\n$current · $check\n${file.optString("name")}"
+                    val issue = file.optString("error").takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+                    details += "${i + 1}. 녹화 당시 ${status(file.optString("status"))} · ${file.optLong("durationMs") / 1000}초\n$current · $check$issue\n${file.optString("name")}"
                 }
                 text("${formatter.format(Date(session.optLong("startedAt")))} · ${status(session.optString("status"))}\n" +
                     "총 %02d:%02d · 저장 완료 %d/%d개 · ".format(duration / 60_000, duration / 1000 % 60, complete, files.length()) +

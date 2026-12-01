@@ -41,7 +41,7 @@ object RecordingJournal {
     fun begin(context: Context, source: String, settings: String): JSONObject {
         recover(context)
         return JSONObject().put("id", "${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}")
-            .put("schemaVersion", 3)
+            .put("schemaVersion", 4)
             .put("environment", JSONObject().put("manufacturer", android.os.Build.MANUFACTURER).put("model", android.os.Build.MODEL)
                 .put("android", android.os.Build.VERSION.RELEASE).put("sdk", android.os.Build.VERSION.SDK_INT)
                 .put("appVersion", runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()))
@@ -84,20 +84,27 @@ object RecordingJournal {
         return item
     }
 
-    fun finishSegment(context: Context, session: JSONObject, item: JSONObject, duration: Long,
-                      bytes: Long, error: String?, uri: String) {
+    internal fun finishSegment(context: Context, session: JSONObject, item: JSONObject, duration: Long,
+                      bytes: Long, error: String?, uri: String): SegmentVerification {
         activePaths.remove(item.optString("path"))
-        item.put("status", if (error == null && bytes > 0 && duration > 0) "COMPLETE" else "CHECK")
-            .put("durationMs", duration).put("bytes", bytes).put("error", error ?: "")
-            .put("uri", uri).put("endedAt", System.currentTimeMillis())
-        item.put("encodedBytes", bytes)
-        refreshFileSize(context, item)
+        item.put("durationMs", duration).put("uri", uri).put("endedAt", System.currentTimeMillis())
+            .put("encodedBytes", bytes)
+        val verification = measureFile(context, item)
+        val problem = error ?: verification.problem ?: if (bytes <= 0 || duration <= 0) "유효한 영상 데이터가 없습니다" else null
+        item.put("status", if (problem == null) "COMPLETE" else "CHECK")
+            .put("error", problem.orEmpty()).put("fileVerification", verification.name)
+        if (problem != null) session.put("filesNeedReview", true)
         save(context, session)
+        return verification
     }
 
     fun finish(context: Context, session: JSONObject, error: String?, reason: String) {
         session.put("resourcesEnd", resourceSnapshot(context))
-            .put("status", if (error == null) "COMPLETE" else "ERROR")
+            .put("status", when {
+                error != null -> "ERROR"
+                session.optBoolean("filesNeedReview") -> "CHECK"
+                else -> "COMPLETE"
+            })
             .put("reason", reason).put("error", error ?: "").put("endedAt", System.currentTimeMillis())
         save(context, session)
     }
@@ -146,15 +153,19 @@ object RecordingJournal {
         }
     }
 
-    private fun refreshFileSize(context: Context, item: JSONObject) {
-        val size = runCatching {
+    private fun measureFile(context: Context, item: JSONObject): SegmentVerification {
+        val size = try {
             val path = item.optString("path")
-            if (path.isNotBlank()) File(path).takeIf { it.isFile }?.length()
+            if (path.isNotBlank()) java.nio.file.Files.size(File(path).toPath())
             else item.optString("uri").takeIf { it.startsWith("content://") }?.let { value ->
                 context.contentResolver.openFileDescriptor(android.net.Uri.parse(value), "r")?.use { it.statSize.takeIf { bytes -> bytes >= 0 } }
             }
-        }.getOrNull()
+        } catch (_: java.nio.file.NoSuchFileException) {
+            item.put("bytes", 0).put("sizeKnown", false)
+            return SegmentVerification.MISSING
+        } catch (_: Exception) { null }
         item.put("bytes", size ?: 0).put("sizeKnown", size != null)
+        return SegmentVerification.fromSize(size)
     }
 
     fun sessions(context: Context, limit: Int? = null, sessionId: String? = null): List<JSONObject> = directory(context).listFiles()
@@ -164,7 +175,7 @@ object RecordingJournal {
                 val files = session.getJSONArray("segments")
                 for (index in 0 until files.length()) {
                     val item = files.getJSONObject(index)
-                    if (item.optString("status") == "COMPLETE") { refreshFileSize(context, item); readVideoInfo(context, item) }
+                    if (item.optString("status") == "COMPLETE") readVideoInfo(context, item)
                 }
             } }.getOrNull()
         }.orEmpty()

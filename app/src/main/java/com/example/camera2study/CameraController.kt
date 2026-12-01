@@ -1033,8 +1033,12 @@ class CameraController(private val context: Context) {
                         isRecordingPaused = false
                         if (event.hasError()) failure = "녹화 오류 ${event.error}: ${event.cause?.message.orEmpty()}"
                         if (segmentBytes == 0L || segmentDurationMs == 0L) failure = failure ?: "유효한 영상 데이터가 없습니다"
-                        segmentEntry?.let { com.example.camera2study.util.RecordingJournal.finishSegment(context,
+                        val verification = segmentEntry?.let { com.example.camera2study.util.RecordingJournal.finishSegment(context,
                             journal, it, segmentDurationMs, segmentBytes, failure, event.outputResults.outputUri.toString()) }
+                        if (verification == com.example.camera2study.util.SegmentVerification.EMPTY ||
+                            verification == com.example.camera2study.util.SegmentVerification.MISSING) {
+                            failure = failure ?: verification.problem
+                        }
                         sessionDurationMs += segmentDurationMs
                         sessionBytes += segmentBytes
                         segmentDurationMs = 0
@@ -1085,7 +1089,11 @@ class CameraController(private val context: Context) {
             com.example.camera2study.util.RecordingJournal.finish(context, journal, failure, stopReason)
         }
         publish(if (failure == null) RecordingPhase.COMPLETED else RecordingPhase.ERROR,
-            failure ?: if (audioSummary.hadIssues) "저장 완료 · 소리 확인 필요" else "저장 완료")
+            failure ?: when {
+                session?.optBoolean("filesNeedReview") == true -> "저장 파일 확인 필요"
+                audioSummary.hadIssues -> "저장 완료 · 소리 확인 필요"
+                else -> "저장 완료"
+            })
         onFinalizeEnded?.invoke()
     }
 
