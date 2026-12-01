@@ -505,7 +505,7 @@ class CameraFragment : Fragment(), EntryLockListener {
     }
 
     private fun restoreCameraSettings() {
-        if (!::controller.isInitialized || controller.isRecording()) return
+        if (!::controller.isInitialized || RecordingRuntime.state.value?.active == true) return
         val settings = CameraSettingsStore.load(requireContext())
         manualColorTempK = settings.colorTempK
         CameraSettingsStore.applyToController(controller, settings)
