@@ -70,12 +70,25 @@
             android:textColor="#FFFFFF"
             android:textSize="14sp" />
 
-        <Button
-            android:id="@+id/btnInspectVideo"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            android:text="영상 시간정보 검사" />
+            android:orientation="horizontal">
+            <Button
+                android:id="@+id/btnInspectVideo"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="영상 시간정보 검사" />
+            <Button
+                android:id="@+id/btnRepeatCheck"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="이 위치 5초 화면 검사" />
+        </LinearLayout>
     </LinearLayout>
 
 </RelativeLayout>

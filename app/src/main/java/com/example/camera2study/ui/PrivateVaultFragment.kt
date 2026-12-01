@@ -424,7 +424,46 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
     }
     private fun toast(text: String) { context?.let { Toast.makeText(it,text,Toast.LENGTH_LONG).show() } }
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-    private fun showMediaDetail(file: File) {
+    private fun inspectRepeatedFrames(file: File, positionMs: Int) {
+        if (!authenticated()) return
+        if (com.example.camera2study.RecordingRuntime.state.value?.active == true || inspectionJob?.isActive == true) {
+            toast("촬영 또는 진행 중인 검사가 끝난 뒤 검사해 주세요")
+            return
+        }
+        val progressDialog = MaterialAlertDialogBuilder(requireContext()).setTitle("반복 화면 검사")
+            .setMessage("선택한 위치의 영상 프레임을 읽는 중입니다.")
+            .setNegativeButton("취소", null).create()
+        val job = viewLifecycleOwner.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    com.example.camera2study.util.RepeatedFrameInspector.inspect(file, positionMs.toLong())
+                }
+                if (!authenticated()) return@launch
+                val title = "검사 구간 " + samplePosition(result.startMs) + " ~ " + samplePosition(result.lastSampleMs)
+                val builder = MaterialAlertDialogBuilder(requireContext()).setTitle(title).setNegativeButton("닫기", null)
+                if (result.candidates.isEmpty()) {
+                    builder.setMessage("0.25초 간격으로 비교한 화면에서 1초 이상 같은 화면 후보를 찾지 못했습니다.")
+                } else {
+                    val choices = result.candidates.map {
+                        "동일 화면 후보 · " + samplePosition(it.first) + " ~ " + samplePosition(it.last) + " 재생"
+                    }
+                    builder.setItems(choices.toTypedArray()) { _, index ->
+                        if (authenticated()) showMediaDetail(file, result.candidates[index].first.toInt())
+                    }
+                }
+                trackDialog(builder.create())
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) { if (authenticated()) toast("반복 화면 검사 실패: ${error.message}") }
+            finally { progressDialog.dismiss() }
+        }
+        inspectionJob = job
+        trackDialog(progressDialog) { job.cancel() }
+        job.start()
+    }
+
+    private fun samplePosition(ms: Long) = "%02d:%02d.%03d".format(ms / 60_000, ms / 1000 % 60, ms % 1000)
+
+    private fun showMediaDetail(file: File, startMs: Int = 0) {
         if (!authenticated()) return
         if (!file.isFile) { toast("원본 파일이 삭제되었거나 이동됐습니다"); loadMediaFiles(); return }
         if (file.absolutePath in RecordingJournal.activePaths || mediaInfo[file.absolutePath]?.playable != true) {
@@ -446,6 +485,9 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
         val txtTitle = customView.findViewById<TextView>(R.id.txtViewerTitle)
         txtTitle.text = file.name
         val playbackStatus = customView.findViewById<TextView>(R.id.txtPlaybackStatus)
+        val repeatButton = customView.findViewById<Button>(R.id.btnRepeatCheck)
+        repeatButton.visibility = if (file.extension == "mp4") View.VISIBLE else View.GONE
+        repeatButton.isEnabled = false
         val inspectionButton = customView.findViewById<Button>(R.id.btnInspectVideo)
         inspectionButton.visibility = if (file.extension == "mp4") View.VISIBLE else View.GONE
         inspectionButton.setOnClickListener { dialog.dismiss(); inspectVideo(file) }
@@ -481,8 +523,15 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
                 }
             }
             playbackStatus.text = "영상을 여는 중 · ${mediaLabel(file)}"
+            repeatButton.setOnClickListener {
+                val position = videoView.currentPosition
+                dialog.dismiss()
+                inspectRepeatedFrames(file, position)
+            }
             videoView.setOnPreparedListener { mp ->
                 mp.isLooping = false
+                repeatButton.isEnabled = true
+                if (startMs > 0) mp.seekTo(startMs.toLong(), android.media.MediaPlayer.SEEK_CLOSEST)
                 videoView.start()
                 playbackStatus.removeCallbacks(ticker)
                 playbackStatus.post(ticker)
