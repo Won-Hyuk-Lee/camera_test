@@ -98,8 +98,8 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
             else visible.forEach { selected.add(it.absolutePath) }
             renderRows()
         }
-        binding.exportSelected.setOnClickListener { export(mediaFiles.filter { it.absolutePath in selected }) }
-        binding.deleteSelected.setOnClickListener { delete(mediaFiles.filter { it.absolutePath in selected }) }
+        binding.exportSelected.setOnClickListener { export(selectedInResults()) }
+        binding.deleteSelected.setOnClickListener { delete(selectedInResults()) }
         VaultExports.initialize(requireContext())
         VaultExports.state.observe(viewLifecycleOwner, ::renderExports)
         adapter = VaultAdapter()
@@ -233,6 +233,14 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
     }
     private fun groupKey(file: File): String = if (file.name.startsWith("StudyVault_") && file.nameWithoutExtension.substringAfterLast('_').toIntOrNull() != null)
         file.nameWithoutExtension.substringBeforeLast('_') else file.name
+    private fun selectedInResults(): List<File> = rows.filter { it.file == null }.flatMap { it.files }
+        .filter { it.absolutePath in selected && it.absolutePath !in RecordingJournal.activePaths }
+
+    private fun partNumber(file: File) =
+        if (groupKey(file) != file.name) file.nameWithoutExtension.substringAfterLast('_').toIntOrNull() ?: 1 else 1
+
+    private fun partLabel(file: File, lastPart: Int) = "${partNumber(file)}/$lastPart"
+
     private fun renderRows() {
         if (_binding == null || !::adapter.isInitialized) return
         val groups = mediaFiles.filter { file ->
@@ -254,6 +262,7 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
                 else -> b.value.maxOf { it.lastModified() }.compareTo(a.value.maxOf { it.lastModified() })
             }
         })
+        val lastParts = mediaFiles.groupBy(::groupKey).mapValues { (_, files) -> files.maxOf(::partNumber) }
         rows.clear()
         groups.forEach { group ->
             val files = group.value.sortedBy { it.nameWithoutExtension.substringAfterLast('_').toIntOrNull() ?: 0 }
@@ -261,16 +270,19 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
             val title = date.format(java.util.Date(files.minOf { it.lastModified() })) + " · " + files.size + "개 · " +
                 "%02d:%02d".format(ms / 60000,ms / 1000 % 60) + " · %.1f MiB".format(files.sumOf { it.length() } / 1048576.0)
             rows.add(Row((if (group.key in collapsed) "▶ " else "▼ ") + title,files,key = group.key))
-            if (group.key !in collapsed) files.forEachIndexed { i,file -> rows.add(Row((i+1).toString() + "/" + files.size,files,file,group.key)) }
+            if (group.key !in collapsed) files.forEach { file ->
+                rows.add(Row(partLabel(file, lastParts.getValue(group.key)), files, file, group.key))
+            }
         }
         binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         val visiblePaths = groups.flatMap { it.value }.map { it.absolutePath }.toSet()
         val hiddenSelected = selected.count { it !in visiblePaths }
-        binding.selectionSummary.text = groups.size.toString() + "개 촬영 · " + selected.size + "개 선택" +
-            if (hiddenSelected > 0) " · 필터 밖 선택 ${hiddenSelected}개 포함" else ""
-        binding.exportSelected.isEnabled = selected.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 29
+        val targets = selectedInResults()
+        binding.selectionSummary.text = "${groups.size}개 촬영 · 현재 결과 ${targets.size}개 선택" +
+            if (hiddenSelected > 0) " · 필터 밖 ${hiddenSelected}개 제외" else ""
+        binding.exportSelected.isEnabled = targets.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 29
         binding.exportSelected.contentDescription = if (android.os.Build.VERSION.SDK_INT >= 29) "선택 영상 갤러리로 복사" else "갤러리 복사는 Android 10 이상 필요"
-        binding.deleteSelected.isEnabled = selected.isNotEmpty()
+        binding.deleteSelected.isEnabled = targets.isNotEmpty()
         adapter.notifyDataSetChanged()
     }
     private fun export(files: List<File>) {
@@ -283,12 +295,19 @@ class PrivateVaultFragment : Fragment(), com.example.camera2study.EntryLockListe
     private fun delete(files: List<File>) {
         if (!authenticated()) return
         val ctx = requireContext().applicationContext
+        val targets = files.filter { it.isFile && it.absolutePath !in RecordingJournal.activePaths && !VaultExports.isBusy(it.absolutePath) }
+        if (targets.isEmpty()) { toast("현재 삭제할 수 있는 파일이 없습니다"); return }
+        val lastParts = mediaFiles.groupBy(::groupKey).mapValues { (_, group) -> group.maxOf(::partNumber) }
+        fun size(bytes: Long) = android.text.format.Formatter.formatFileSize(ctx, bytes)
+        val details = targets.joinToString("\n\n") { file ->
+            "${file.name}\n파일 ${partLabel(file, lastParts[groupKey(file)] ?: partNumber(file))} · ${size(file.length())}"
+        }
         MaterialAlertDialogBuilder(requireContext()).setTitle("선택 파일 영구 삭제")
-            .setMessage(files.size.toString() + "개 파일을 삭제합니다. 복구할 수 없으며 기록·내보내기 중인 파일은 제외합니다.")
+            .setMessage("${targets.size}개 · ${size(targets.sumOf { it.length() })}\n삭제 후 복구할 수 없습니다.\n\n$details")
             .setPositiveButton("삭제") { _,_ ->
                 if (!authenticated()) return@setPositiveButton
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val count = withContext(Dispatchers.IO) { files.count { file ->
+                    val count = withContext(Dispatchers.IO) { targets.count { file ->
                         VaultExports.deleteSource(file).also { deleted -> if (deleted) VideoTrackInspector.remove(ctx, file) }
                     } }
                     toast(count.toString() + "개 삭제"); loadMediaFiles()
