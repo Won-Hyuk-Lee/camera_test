@@ -192,6 +192,13 @@ object RecordingJournal {
         session.put("filesNeedReview", (0 until files.length()).any { files.getJSONObject(it).optString("status") != "COMPLETE" })
     }
 
+    fun latestTrialId(context: Context): String? = directory(context).listFiles().orEmpty()
+        .filter { it.extension == "json" }.sortedByDescending { it.name }.firstOrNull { file ->
+            runCatching { synchronized(this) {
+                AtomicFile(file).openRead().bufferedReader().use { JSONObject(it.readText()).optString("source") == "test" }
+            } }.getOrDefault(false)
+        }?.nameWithoutExtension
+
     fun sessions(context: Context, limit: Int? = null, sessionId: String? = null): List<JSONObject> = directory(context).listFiles()
         ?.filter { it.extension == "json" && (sessionId == null || it.nameWithoutExtension == sessionId) }
         ?.sortedByDescending { it.name }?.let { files -> if (limit == null) files else files.take(limit.coerceAtLeast(0)) }?.mapNotNull {
@@ -201,6 +208,10 @@ object RecordingJournal {
                 for (index in 0 until files.length()) {
                     val item = files.getJSONObject(index)
                     if (item.optString("status") in setOf("COMPLETE", "CHECK")) readVideoInfo(context, item)
+                    if (session.has("lensTrial") && index == 0 && item.optString("status") == "COMPLETE") {
+                        TrialVideoMetrics.result(context, session.getString("id"), item.optString("path"), item.optString("uri"),
+                            measure = sessionId != null)?.let { session.put("trialVideo", it) }
+                    }
                 }
             } }.getOrNull()
         }.orEmpty()

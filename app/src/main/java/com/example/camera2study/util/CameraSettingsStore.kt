@@ -204,7 +204,8 @@ object CameraSettingsStore {
         ).copy(colorTempK = colorTempK.takeIf { it in 3000..8000 } ?: existing.colorTempK)
     }
 
-    fun applyToController(controller: CameraController, settings: CameraSettings) = controller.configure {
+    fun applyToController(controller: CameraController, settings: CameraSettings, lensTest: Boolean = false) = controller.configure {
+        controller.trialSettings = settings.takeIf { lensTest }
         controller.videoLook = settings.look.normalized()
         controller.manualIso = settings.manualIso
         controller.audioEnabled = settings.audioEnabled
@@ -246,7 +247,7 @@ object CameraSettingsStore {
         }
     }
 
-    private fun qualityToName(quality: Quality): String =
+    internal fun qualityToName(quality: Quality): String =
         when (quality) {
             Quality.UHD -> "UHD"
             Quality.FHD -> "FHD"

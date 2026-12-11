@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.provider.MediaStore
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -31,7 +32,11 @@ import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.example.camera2study.util.CameraSettingsStore
+import com.example.camera2study.util.CameraSettingsStore.CameraSettings
 import com.example.camera2study.util.CameraUtils
+import com.example.camera2study.util.LensFocusTrial
+import com.example.camera2study.util.TrialVideoMetrics
 import com.example.camera2study.util.LensInfo
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -69,6 +74,8 @@ class CameraController(private val context: Context) {
     private var released = false
     private var configuring = false
     private var cameraGeneration = 0L
+    internal var trialSettings: CameraSettings? = null
+    private var trialProbe: LensFocusTrial? = null
     private var zoomRequest = 0L
     private var exposureRequest = 0L
     private var optionsRequest = 0L
@@ -414,11 +421,13 @@ class CameraController(private val context: Context) {
             val dynamicRange = checkNotNull(com.example.camera2study.util.VideoConfigurationSupport.dynamicRange(info, isHdrEnabled))
             val recorder = Recorder.Builder().setQualitySelector(QualitySelector.from(videoQuality))
                 .setAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9).build()
-            val video = VideoCapture.Builder(recorder).setTargetRotation(outputRotation())
+            val videoBuilder = VideoCapture.Builder(recorder).setTargetRotation(outputRotation())
                 .setTargetFrameRate(android.util.Range(targetFps, targetFps))
                 .setDynamicRange(dynamicRange)
                 .setMirrorMode(if (mirrorFront) androidx.camera.core.MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else androidx.camera.core.MirrorMode.MIRROR_MODE_OFF)
-                .build()
+            val probe = trialSettings?.let { LensFocusTrial() }
+            if (probe != null) Camera2Interop.Extender(videoBuilder).setSessionCaptureCallback(probe)
+            val video = videoBuilder.build()
             val preview = Preview.Builder().setTargetRotation(outputRotation())
                 .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build())
                 .setMirrorMode(if (mirrorFront) androidx.camera.core.MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else androidx.camera.core.MirrorMode.MIRROR_MODE_OFF)
@@ -466,6 +475,7 @@ class CameraController(private val context: Context) {
             observedCameraInfo?.cameraState?.observe(owner, cameraStateObserver)
             previewUseCase = preview
             videoCapture = video
+            trialProbe = probe
             lastError = null
 
             applyOptionsLive()
@@ -1019,6 +1029,7 @@ class CameraController(private val context: Context) {
                 updateAudioHealth(event)
                 when (event) {
                     is VideoRecordEvent.Start -> {
+                        if (sourceIsTrial()) trialProbe?.start()
                         recordDiagnostic("recording_started")
                         recordingStartElapsedMs = android.os.SystemClock.elapsedRealtime()
                         publish(RecordingPhase.PREPARING, "영상 데이터 확인 중")
@@ -1097,6 +1108,8 @@ class CameraController(private val context: Context) {
         }
     }
 
+    private fun sourceIsTrial() = session?.optString("source") == "test"
+
     private fun finishSession() {
         if (sessionFinished) return
         endPreparationPreview()
@@ -1116,7 +1129,20 @@ class CameraController(private val context: Context) {
                 com.example.camera2study.util.RecordingJournal.finishSegment(context, journal, it,
                     segmentDurationMs, segmentBytes, failure ?: "저장 완료 확인 필요", "")
             }
+            val settings = trialSettings
+            if (sourceIsTrial() && settings != null) {
+                val trial = trialProbe?.finish() ?: org.json.JSONObject()
+                journal.put("lensTrial", trial.put("requestedZoom", settings.zoomRatio.toDouble())
+                    .put("fps", settings.fps).put("quality", CameraSettingsStore.qualityToName(settings.quality))
+                    .put("back", settings.lensFacingBack).put("cameraId", activeCameraId().orEmpty()))
+            }
             com.example.camera2study.util.RecordingJournal.finish(context, journal, failure, stopReason, protectiveStop)
+            if (journal.has("lensTrial")) {
+                segmentEntry?.takeIf { it.optString("status") == "COMPLETE" }?.let { file ->
+                    TrialVideoMetrics.schedule(context, journal.getString("id"),
+                        file.optString("path"), file.optString("uri"))
+                }
+            }
         }
         val files = session?.optJSONArray("segments")
         val saved = (0 until (files?.length() ?: 0)).count { files?.optJSONObject(it)?.optString("status") == "COMPLETE" }

@@ -125,7 +125,7 @@ class CameraForegroundService : LifecycleService() {
         applyingPending = true
         val token = preparationToken
         try {
-            CameraSettingsStore.applyToController(controller, config)
+            CameraSettingsStore.applyToController(controller, config, lensTest = source == "test")
             controller.awaitControlsApplied { error ->
                 if (token != preparationToken || pending == null) return@awaitControlsApplied
                 if (error != null) { fail(error); return@awaitControlsApplied }

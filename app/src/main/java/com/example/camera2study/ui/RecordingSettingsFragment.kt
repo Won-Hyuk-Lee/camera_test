@@ -19,6 +19,10 @@ import androidx.camera.video.Recorder
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.camera2study.CameraForegroundService
 import com.example.camera2study.EntryLockListener
 import com.example.camera2study.MainActivity
@@ -27,6 +31,7 @@ import com.example.camera2study.R
 import com.example.camera2study.util.VideoLook
 import com.example.camera2study.util.CameraSettingsStore
 import com.example.camera2study.util.CameraSettingsStore.CameraSettings
+import com.example.camera2study.util.RecordingJournal
 import com.example.camera2study.util.VideoConfigurationSupport
 import com.example.camera2study.util.SettingsPreviewSession
 
@@ -248,6 +253,17 @@ class RecordingSettingsFragment : Fragment(), EntryLockListener {
         container.removeAllViews()
         updateSavedStatus()
         label(if (quick) "위젯과 빠른 녹화는 이 설정으로 시작합니다. 저장해야 다음 촬영에 적용됩니다." else "촬영 화면에서 시작할 때 사용할 설정입니다. 빠른 녹화 설정과 별도로 저장됩니다.")
+        if (quick) button("최근 렌즈·초점 시험 결과") {
+            val ctx = requireContext().applicationContext
+            viewLifecycleOwner.lifecycleScope.launch {
+                val id = withContext(Dispatchers.IO) { RecordingJournal.latestTrialId(ctx) }
+                if (!isResumed || !authenticated() || parentFragmentManager.isStateSaved) return@launch
+                if (id == null) toast("먼저 10초 시험을 실행해 주세요")
+                else parentFragmentManager.beginTransaction().replace(R.id.container, RecordingHistoryFragment().apply {
+                    arguments = Bundle().apply { putString("sessionId", id) }
+                }).addToBackStack(null).commit()
+            }
+        }
         section("프로필과 렌즈")
         if (quick) button("현재 촬영 설정 가져오기") {
             draft = CameraSettingsStore.load(requireContext()); render()

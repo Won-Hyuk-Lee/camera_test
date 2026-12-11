@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.camera2study.R
 import com.example.camera2study.RecordingRuntime
 import com.example.camera2study.util.RecordingJournal
+import com.example.camera2study.util.TrialResultText
 import com.example.camera2study.util.VideoTrackInspector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -114,6 +115,12 @@ class RecordingHistoryFragment : Fragment() {
             if (sessions.isEmpty()) text("아직 촬영 기록이 없습니다")
             val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
             for (session in sessions) {
+                val trial = session.optJSONObject("lensTrial")
+                if (trial != null) {
+                    text(TrialResultText.format(trial, session.optJSONObject("trialVideo")))
+                } else if (selectedSession != null && session.optString("source") == "test") {
+                    text(if (session.optString("status") == "ACTIVE") "렌즈·초점 시험 진행 중" else "이 시험에는 렌즈·초점 측정 기록이 없습니다")
+                }
                 val files = session.getJSONArray("segments")
                 var duration = 0L
                 var bytes = 0L
