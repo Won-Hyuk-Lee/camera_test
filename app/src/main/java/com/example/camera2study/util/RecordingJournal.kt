@@ -41,7 +41,7 @@ object RecordingJournal {
     fun begin(context: Context, source: String, settings: String): JSONObject {
         recover(context)
         return JSONObject().put("id", "${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}")
-            .put("schemaVersion", 4)
+            .put("schemaVersion", 5)
             .put("environment", JSONObject().put("manufacturer", android.os.Build.MANUFACTURER).put("model", android.os.Build.MODEL)
                 .put("android", android.os.Build.VERSION.RELEASE).put("sdk", android.os.Build.VERSION.SDK_INT)
                 .put("appVersion", runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()))
@@ -98,14 +98,16 @@ object RecordingJournal {
         return verification
     }
 
-    fun finish(context: Context, session: JSONObject, error: String?, reason: String) {
+    fun finish(context: Context, session: JSONObject, error: String?, reason: String, stopMessage: String? = null) {
         session.put("resourcesEnd", resourceSnapshot(context))
             .put("status", when {
                 error != null -> "ERROR"
+                stopMessage != null -> "STOPPED"
                 session.optBoolean("filesNeedReview") -> "CHECK"
                 else -> "COMPLETE"
             })
-            .put("reason", reason).put("error", error ?: "").put("endedAt", System.currentTimeMillis())
+            .put("reason", reason).put("stopMessage", stopMessage.orEmpty())
+            .put("error", error ?: "").put("endedAt", System.currentTimeMillis())
         save(context, session)
     }
 
@@ -131,7 +133,8 @@ object RecordingJournal {
             if (path.isNotBlank()) retriever.setDataSource(path)
             else retriever.setDataSource(context, android.net.Uri.parse(item.optString("uri")))
             val keys = mapOf("width" to 18, "height" to 19, "rotation" to 24, "durationMs" to 9, "frameCount" to 32, "captureFps" to 25)
-            val result = JSONObject()
+            val result = JSONObject().put("hasVideo",
+                retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes")
             keys.forEach { (name, key) -> retriever.extractMetadata(key)?.let { result.put(name, it) } }
             val duration = result.optDouble("durationMs", 0.0)
             val frames = result.optDouble("frameCount", 0.0)
@@ -168,14 +171,36 @@ object RecordingJournal {
         return SegmentVerification.fromSize(size)
     }
 
+    // Schema 4 copied the protective-stop reason into the segment even after a successful Finalize.
+    // Interpret only unambiguous old records in memory; keep the original diagnostic file unchanged.
+    private fun interpretLegacyStop(session: JSONObject) {
+        if (session.optInt("schemaVersion") != 4 || session.optString("reason") != "resource_error") return
+        val reason = session.optString("error")
+        val events = session.optJSONArray("diagnostics") ?: return
+        val files = session.getJSONArray("segments")
+        if (reason.isBlank() || files.length() == 0) return
+        val last = files.getJSONObject(files.length() - 1)
+        if (last.optString("status") != "CHECK" || last.optString("error") != reason ||
+            last.optString("fileVerification") != "VERIFIED" || last.optLong("bytes") <= 0 ||
+            last.optLong("encodedBytes") <= 0 || last.optLong("durationMs") <= 0) return
+        val finalized = (0 until events.length()).map { events.getJSONObject(it) }.lastOrNull {
+            it.optString("type") == "segment_finalized" && it.optInt("segment") == files.length()
+        }
+        if (finalized?.optJSONObject("details")?.optInt("errorCode", -1) != 0) return
+        last.put("status", "COMPLETE").put("error", "")
+        session.put("status", "STOPPED").put("stopMessage", reason).put("error", "")
+        session.put("filesNeedReview", (0 until files.length()).any { files.getJSONObject(it).optString("status") != "COMPLETE" })
+    }
+
     fun sessions(context: Context, limit: Int? = null, sessionId: String? = null): List<JSONObject> = directory(context).listFiles()
         ?.filter { it.extension == "json" && (sessionId == null || it.nameWithoutExtension == sessionId) }
         ?.sortedByDescending { it.name }?.let { files -> if (limit == null) files else files.take(limit.coerceAtLeast(0)) }?.mapNotNull {
             runCatching { synchronized(this) { JSONObject(AtomicFile(it).openRead().bufferedReader().use { reader -> reader.readText() }) }.also { session ->
+                interpretLegacyStop(session)
                 val files = session.getJSONArray("segments")
                 for (index in 0 until files.length()) {
                     val item = files.getJSONObject(index)
-                    if (item.optString("status") == "COMPLETE") readVideoInfo(context, item)
+                    if (item.optString("status") in setOf("COMPLETE", "CHECK")) readVideoInfo(context, item)
                 }
             } }.getOrNull()
         }.orEmpty()

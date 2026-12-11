@@ -821,6 +821,7 @@ class CameraController(private val context: Context) {
     private var segmentDurationMs = 0L
     private var segmentBytes = 0L
     private var failure: String? = null
+    private var protectiveStop: String? = null
     private var stopReason = "user"
     private var stopRequested = false
     private var recordingToken = 0L
@@ -890,7 +891,7 @@ class CameraController(private val context: Context) {
             }
             if (recordingState.phase != RecordingPhase.FINALIZING) {
                 com.example.camera2study.util.CaptureHealth.problem(context, audioEnabled, false)?.let {
-                    failure = it
+                    protectiveStop = it
                     stopRecording("resource_error")
                 }
             }
@@ -936,6 +937,7 @@ class CameraController(private val context: Context) {
         segmentDurationMs = 0
         segmentBytes = 0
         failure = null
+        protectiveStop = null
         stopReason = "user"
         stopRequested = false
         currentRepeatCount = 0
@@ -1114,10 +1116,12 @@ class CameraController(private val context: Context) {
                 com.example.camera2study.util.RecordingJournal.finishSegment(context, journal, it,
                     segmentDurationMs, segmentBytes, failure ?: "저장 완료 확인 필요", "")
             }
-            com.example.camera2study.util.RecordingJournal.finish(context, journal, failure, stopReason)
+            com.example.camera2study.util.RecordingJournal.finish(context, journal, failure, stopReason, protectiveStop)
         }
-        publish(if (failure == null) RecordingPhase.COMPLETED else RecordingPhase.ERROR,
-            failure ?: when {
+        val files = session?.optJSONArray("segments")
+        val saved = (0 until (files?.length() ?: 0)).count { files?.optJSONObject(it)?.optString("status") == "COMPLETE" }
+        publish(if (failure == null && protectiveStop == null) RecordingPhase.COMPLETED else RecordingPhase.ERROR,
+            failure ?: protectiveStop?.let { "$it · 저장 완료 ${saved}개" } ?: when {
                 session?.optBoolean("filesNeedReview") == true -> "저장 파일 확인 필요"
                 audioSummary.hadIssues -> "저장 완료 · 소리 확인 필요"
                 else -> "저장 완료"
@@ -1142,7 +1146,7 @@ class CameraController(private val context: Context) {
     fun isPaused(): Boolean = isRecordingPaused
 
     fun stopRecording(reason: String = "user") {
-        if (!isRecording()) return
+        if (!isRecording() || stopRequested) return
         recordDiagnostic("stop_requested", org.json.JSONObject().put("reason", reason))
         stopReason = reason
         stopRequested = true

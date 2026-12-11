@@ -127,7 +127,12 @@ class RecordingHistoryFragment : Fragment() {
                     sizeKnown = sizeKnown && file.optBoolean("sizeKnown", false)
                     if (file.optString("status") == "COMPLETE") complete++
                     val current = when (file.optString("currentFileState")) {
-                        "AVAILABLE" -> if (file.optBoolean("fileUnavailable")) "원본 있음 · 영상 정보 확인 필요" else "원본 있음"
+                        "AVAILABLE" -> {
+                            val meta = file.optJSONObject("actualVideo")
+                            if (file.optString("status") == "CHECK" && meta?.optBoolean("hasVideo") == true && meta.optLong("durationMs") > 0)
+                                "원본 있음 · 영상 길이 %.2f초 확인".format(meta.optLong("durationMs") / 1000.0)
+                            else if (file.optBoolean("fileUnavailable")) "원본 있음 · 영상 정보 확인 필요" else "원본 있음"
+                        }
                         "MISSING" -> "현재 원본 파일 없음"
                         "UNAVAILABLE" -> "현재 원본 접근 불가 · 삭제 또는 권한 확인"
                         "RECORDING" -> "기록 중"
@@ -141,7 +146,9 @@ class RecordingHistoryFragment : Fragment() {
                     "총 %02d:%02d · 저장 완료 %d/%d개 · ".format(duration / 60_000, duration / 1000 % 60, complete, files.length()) +
                     (if (sizeKnown) "%.1f MiB".format(bytes / 1_048_576.0) else "용량 확인 필요") + "\n" +
                     "시작: ${sourceLabel(session.optString("source"))} · 종료: ${reasonLabel(session.optString("reason"))}\n" +
-                    audioSummary(session.optJSONObject("audioSummary")) + "\n" + session.optString("error") + "\n" + details.joinToString("\n\n"))
+                    audioSummary(session.optJSONObject("audioSummary")) + "\n" +
+                    listOf(session.optString("stopMessage"), session.optString("error")).filter(String::isNotBlank).joinToString("\n") +
+                    "\n" + details.joinToString("\n\n"))
                 val privateFiles = (0 until files.length()).map { files.getJSONObject(it) }.filter { it.optString("path").isNotBlank() && it.optString("currentFileState") == "AVAILABLE" }
                 if (privateFiles.isNotEmpty()) button("이 촬영의 보관함 파일") {
                     val vault = PrivateVaultFragment().apply { arguments = Bundle().apply { putString("sessionId", session.getString("id")) } }
@@ -200,6 +207,7 @@ class RecordingHistoryFragment : Fragment() {
     private fun status(value: String) = when (value) {
         "ACTIVE", "RECORDING" -> "기록 중"
         "COMPLETE" -> "완료"
+        "STOPPED" -> "보호 종료"
         "INTERRUPTED" -> "예상치 못한 중단"
         "ERROR" -> "실패"
         else -> "확인 필요"
